@@ -85,34 +85,28 @@ async function screens() {
   await shot(m, '4-history');
   ok('풀 방법이 없고 막힌 횟수가 기록에 남는다');
 
-  // 사이트마다 시간 다르게: 유튜브 30분, 인스타그램은 위에서 정한 1시간 → 잠금 2개
+  // 기본값은 오늘 하루, 지금부터 1시간이고 요일은 묻지 않는다
+  const first = (await stored(m, 'locks'))[0];
+  assert.ok(Math.abs(first.endAt - first.startAt - 3_600_000) <= 60_000, '기본 잠금은 1시간');
   await m.click('nav a[href="#add"]');
   await m.waitForSelector('#add:not([hidden])');
-  await pickSite(m, 'youtube.com');
-  await pickSite(m, 'instagram.com');
-  await check(m, '#perSite');
-  await m.waitForSelector('#perSiteList select');
-  await m.select('#perSiteList select[data-domains="youtube.com,youtu.be"]', '30');
-  await shot(m, '5-per-site');
-  const before = (await stored(m, 'locks')).length;
-  await m.click('#submit');
-  const locks = await until(async () => { const l = await stored(m, 'locks'); return l.length === before + 2 && l; }, '잠금 2개');
-  const len = (d) => { const l = locks.find((x) => x.sites.includes(d)); return Math.round((l.endAt - l.startAt) / 60_000); };
-  assert.deepEqual([len('youtube.com'), len('instagram.com')], [30, 60]);
-  ok('사이트마다 다른 시간으로 잠근다');
-
-  await m.click('nav a[href="#add"]');
-  await m.waitForSelector('#add:not([hidden])');
-  await check(m, '[name=mode][value=plan]');
+  assert.equal(await m.$('[name=mode], #perSite, #quick'), null, '지금부터 바로·사이트마다 시간은 뺐다');
+  assert.deepEqual(await m.evaluate(() => [fromDate.value === toDate.value, times.hidden, daysBox.hidden, fromTime.value !== '' && toTime.value !== '']), [true, false, true, true]);
   await pickSite(m, 'tiktok.com');
+  await check(m, '#allDay');
+  await m.waitForFunction(() => times.hidden && /하루 종일\(밤 12시까지\)/.test(summary.textContent));
+  await check(m, '#allDay');
+  // 여러 날을 고르면 요일을 고를 수 있다
+  await m.evaluate(() => { const d = new Date(toDate.value); d.setUTCDate(d.getUTCDate() + 6); toDate.value = d.toISOString().slice(0, 10); toDate.dispatchEvent(new Event('input', { bubbles: true })); });
+  await m.waitForFunction(() => !daysBox.hidden && /부터[\s\S]*까지 매일/.test(summary.textContent));
   assert.equal(await m.$eval('#submit', (e) => e.disabled), false);
-  await shot(m, '6-plan');
+  await shot(m, '5-days');
   await m.setViewport({ width: 400, height: 800 });
-  await shot(m, '7-narrow');
+  await shot(m, '6-narrow');
   assert.ok(await m.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '좁은 화면에서 옆으로 넘침');
   const pop = await b.page(`${b.root}popup.html`);
-  await shot(pop, '8-popup');
-  ok('기간·요일 설정 화면과 팝업이 뜬다');
+  await shot(pop, '7-popup');
+  ok('기본은 오늘 1시간이고, 하루 종일·여러 날·요일을 고를 수 있다');
   await b.browser.close();
 }
 

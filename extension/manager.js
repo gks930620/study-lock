@@ -1,12 +1,10 @@
-import { DAY, MIN, everBlocks, isActive, kstDate, kstTime, nextMidnight } from './lib/schedule.js';
+import { DAY, HOUR, MIN, everBlocks, isActive, kstDate, kstTime } from './lib/schedule.js';
 import { PRESETS, siteNames, toDomain } from './lib/sites.js';
-import { always, day, el, schedule, siteLine, status, when } from './lib/view.js';
+import { always, clock, day, el, schedule, siteLine, status, when } from './lib/view.js';
 
 const $ = (id) => document.getElementById(id);
 const picked = (name) => document.querySelector(`[name=${name}]:checked`)?.value;
-const QUICK = [['30', '30분'], ['60', '1시간'], ['120', '2시간'], ['240', '4시간'], ['midnight', '오늘 자정까지']];
 let S; // 저장된 상태
-const own = new Map(); // 사이트마다 따로 고른 시간. 키는 그 사이트의 도메인 묶음
 const now = () => Date.now() + (S?.skew ?? 0);
 const send = (msg) => chrome.runtime.sendMessage(msg);
 
@@ -48,7 +46,6 @@ function pickSite(text) {
   $('siteError').textContent = '';
   const same = [...$('presets').querySelectorAll('input')].find((i) => i.dataset.domains.split(',').includes(d));
   if (same) same.checked = true; else $('presets').append(chip(d, [d], true));
-  drawPerSite();
   drawSummary();
   return true;
 }
@@ -60,22 +57,29 @@ $('site').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.prev
 
 // ---------- 막을 시간 ----------
 $('days').append(...[...'1234560'].map((d) => el('label', { className: 'chip' }, el('input', { type: 'checkbox', value: d, checked: true }), '일월화수목금토'[d])));
+const minutes = (v) => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
+let timeTouched = false; // 시각을 직접 고치기 전까지는 "지금부터 1시간"을 따라간다
+/** 기본값: 오늘 하루, 지금부터 1시간 */
 function initDates() {
-  $('fromDate').value = $('fromDate').min = $('toDate').min = kstDate(now());
-  $('toDate').value = kstDate(now() + 6 * DAY);
+  $('fromDate').value = $('toDate').value = $('fromDate').min = $('toDate').min = kstDate(now());
   $('toDate').max = $('fromDate').max = kstDate(now() + 364 * DAY);
 }
-const minutes = (v) => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
-const quickPlan = (q) => ({ startAt: now(), endAt: q === 'midnight' ? nextMidnight(now()) : now() + q * MIN, days: '0123456', fromMin: 0, toMin: 1440 });
+function initTimes() {
+  if (timeTouched) return;
+  const m = Math.floor(((now() + 9 * HOUR) % DAY) / MIN);
+  $('fromTime').value = clock(m);
+  $('toTime').value = clock(m + 60);
+}
+for (const id of ['fromTime', 'toTime']) $(id).addEventListener('input', () => { timeTouched = true; });
+const oneDay = () => $('fromDate').value === $('toDate').value;
 
-/** 위에서 정한 시간. 모든 사이트의 기본값이다. */
 function plan() {
-  if (picked('mode') === 'quick') return quickPlan(picked('quick'));
   const all = $('allDay').checked;
   if (!$('fromDate').value || !$('toDate').value || (!all && (!$('fromTime').value || !$('toTime').value))) return { error: '날짜와 시간을 모두 정해 주세요.' };
   const fromMin = all ? 0 : minutes($('fromTime').value);
   const toMin = all ? 1440 : minutes($('toTime').value) || 1440;
-  const days = [...$('days').querySelectorAll(':checked')].map((i) => i.value).join('');
+  // 하루만 막을 때는 요일을 묻지 않는다.
+  const days = oneDay() ? '0123456' : [...$('days').querySelectorAll(':checked')].map((i) => i.value).join('');
   if (!days) return { error: '막을 요일을 골라 주세요.' };
   if ($('toDate').value < $('fromDate').value) return { error: '끝나는 날이 시작하는 날보다 빠릅니다.' };
   if (fromMin === toMin) return { error: '시작 시각과 끝 시각이 같습니다.' };
@@ -85,67 +89,38 @@ function plan() {
     endAt: kstTime($('toDate').value, toMin > fromMin ? toMin : toMin + 1440),
     days, fromMin, toMin,
   };
-  return p.endAt <= now() || !everBlocks(p) ? { error: '고른 기간에는 막을 시간이 없습니다. 날짜, 요일, 시각을 확인해 주세요.' } : p;
+  return p.endAt <= now() || !everBlocks(p) ? { error: '고른 날짜와 시각에는 막을 시간이 남아 있지 않습니다. 이미 지난 시각인지 확인해 주세요.' } : p;
 }
-const planText = (p, quick) => (quick ? `지금부터 ${when(p.endAt, now())}까지` : `${day(p.startAt)}부터 ${day(kstTime($('toDate').value, 0))}까지 ${schedule(p)}`);
-
-// ---------- 사이트마다 시간 다르게 ----------
-function drawPerSite() {
-  const on = $('perSite').checked;
-  $('perSiteList').hidden = !on;
-  if (!on) return;
-  const rows = chosen().map((i) => {
-    const key = i.dataset.domains;
-    const select = el('select', { ariaLabel: `${i.dataset.name} 막을 시간`, oninput: () => own.set(key, select.value) },
-      el('option', { value: '', textContent: '위에서 정한 시간' }), ...QUICK.map(([v, t]) => el('option', { value: v, textContent: `지금부터 ${t}` })));
-    select.dataset.domains = key;
-    select.value = own.get(key) ?? '';
-    return el('label', {}, i.dataset.name, select);
-  });
-  $('perSiteList').replaceChildren(...(rows.length ? rows : [el('p', { className: 'sub', textContent: '먼저 막을 사이트를 골라 주세요.' })]));
-}
-
-/** 같은 시간끼리 묶은 잠금 목록. 잠금 하나에 시간은 하나다. */
-function groups() {
-  const base = plan(), out = new Map();
-  for (const i of chosen()) {
-    const q = $('perSite').checked ? own.get(i.dataset.domains) : '';
-    const key = q || 'base';
-    if (!out.has(key)) out.set(key, { sites: [], plan: q ? quickPlan(q) : base, quick: !!q || picked('mode') === 'quick' });
-    out.get(key).sites.push(...i.dataset.domains.split(','));
-  }
-  return [...out.values()];
+function planText(p) {
+  const first = kstTime($('fromDate').value, 0);
+  const time = p.fromMin === 0 && p.toMin === 1440 ? '하루 종일(밤 12시까지)' : schedule(p).replace(/^\S+ /, '');
+  if (oneDay()) return `${kstDate(first) === kstDate(now()) ? '오늘' : day(first)} ${time}`;
+  return `${day(first)}부터 ${day(kstTime($('toDate').value, 0))}까지 ${schedule(p)}`;
 }
 
 // ---------- 잠그기 ----------
 function drawSummary() {
-  const list = groups();
-  const missing = !list.length ? '막을 사이트를 골라 주세요.' : list.find((g) => g.plan.error)?.plan.error ?? null;
+  const sites = chosen().flatMap((i) => i.dataset.domains.split(','));
+  const p = plan();
+  const missing = !sites.length ? '막을 사이트를 골라 주세요.' : p.error ?? null;
   $('submit').disabled = !!missing;
-  $('summary').replaceChildren(...(missing ? [missing] : list.map((g) => el('span', { textContent: `${siteLine(g.sites)}: ${planText(g.plan, g.quick)} 막습니다.` }))));
+  $('summary').textContent = missing ?? `${siteLine(sites)}: ${planText(p)} 막습니다. 잠금은 ${when(p.endAt, now())}에 끝납니다.`;
 }
-$('add').addEventListener('input', (e) => {
-  const planMode = picked('mode') === 'plan';
-  $('quick').hidden = planMode;
-  $('plan').hidden = !planMode;
+function drawForm() {
   $('times').hidden = $('allDay').checked;
-  if (!e.target.closest('#perSiteList')) drawPerSite(); // 고르는 중인 목록은 다시 그리지 않는다
+  $('daysBox').hidden = oneDay();
   drawSummary();
-});
+}
+$('add').addEventListener('input', drawForm);
 $('add').onsubmit = (e) => {
   e.preventDefault();
   if ($('submit').disabled) return;
   run($('submit'), $('addError'), async () => {
-    const list = groups();
-    const bad = list.find((g) => g.plan.error);
-    if (bad) throw new Error(bad.plan.error);
-    for (const g of list) {
-      const r = await send({ type: 'create', lock: { sites: g.sites, ...g.plan, guardPage: $('guard').checked } });
-      if (r?.error) throw new Error(r.error);
-    }
+    const p = plan();
+    if (p.error) throw new Error(p.error);
+    const r = await send({ type: 'create', lock: { sites: chosen().flatMap((i) => i.dataset.domains.split(',')), ...p, guardPage: $('guard').checked } });
+    if (r?.error) throw new Error(r.error);
     for (const i of chosen()) i.checked = false;
-    own.clear();
-    drawPerSite();
     await load();
     location.hash = '#now';
   }).then(drawSummary);
@@ -189,8 +164,9 @@ const checkIncognito = async () => { $('incognito').hidden = await chrome.extens
 addEventListener('focus', checkIncognito);
 await load();
 initDates();
+initTimes();
 route();
-drawSummary();
+drawForm();
 checkIncognito();
 chrome.storage.onChanged.addListener((c) => { if (Object.keys(c).some((k) => k !== 'tickAt' && k !== 'syncedAt')) load(); });
-setInterval(() => { drawSummary(); drawNow(); }, 30_000);
+setInterval(() => { initTimes(); drawSummary(); drawNow(); }, 30_000);
