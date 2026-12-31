@@ -1,0 +1,7 @@
+{
+  "name": "study-lock-test",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test unit.test.js", "e2e": "node e2e.js", "icons": "node make-icons.js" },
+  "devDependencies": { "puppeteer-core": "^26.3.0" }
+}
