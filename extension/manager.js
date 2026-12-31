@@ -57,7 +57,12 @@ $('site').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.prev
 
 // ---------- 막을 시간 ----------
 $('days').append(...[...'1234560'].map((d) => el('label', { className: 'chip' }, el('input', { type: 'checkbox', value: d, checked: true }), '일월화수목금토'[d])));
-const minutes = (v) => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
+const TIME_BOXES = ['fromH', 'fromM', 'toH', 'toM'];
+/** 적은 시와 분을 분으로. 비었거나 틀리면 null. 끝 시각만 24시 0분을 받는다. */
+function minutes(side) {
+  const [h, m] = [$(`${side}H`).value, $(`${side}M`).value || '0'].map((v) => (/^\d{1,2}$/.test(v) ? Number(v) : NaN));
+  return h * 60 + m <= (side === 'to' ? 1440 : 1439) && m <= 59 ? h * 60 + m : null;
+}
 let timeTouched = false; // 시각을 직접 고치기 전까지는 "지금부터 1시간"을 따라간다
 /** 기본값: 오늘 하루, 지금부터 1시간 */
 function initDates() {
@@ -67,17 +72,27 @@ function initDates() {
 function initTimes() {
   if (timeTouched) return;
   const m = Math.floor(((now() + 9 * HOUR) % DAY) / MIN);
-  $('fromTime').value = clock(m);
-  $('toTime').value = clock(m + 60);
+  [$('fromH').value, $('fromM').value] = clock(m).split(':');
+  [$('toH').value, $('toM').value] = clock(m + 60).split(':');
 }
-for (const id of ['fromTime', 'toTime']) $(id).addEventListener('input', () => { timeTouched = true; });
+for (const [n, id] of TIME_BOXES.entries()) {
+  $(id).addEventListener('input', () => {
+    timeTouched = true;
+    $(id).value = $(id).value.replace(/\D/g, '');
+    if ($(id).value.length === 2 && TIME_BOXES[n + 1]) $(TIME_BOXES[n + 1]).select(); // 두 자리를 적으면 다음 칸으로
+  });
+  $(id).addEventListener('focus', () => $(id).select());
+  // 꽉 찬 칸에 숫자를 치면 처음부터 다시 적는다
+  $(id).addEventListener('beforeinput', (e) => { if (/^\d$/.test(e.data ?? '') && $(id).value.length === 2 && $(id).selectionStart === $(id).selectionEnd) $(id).value = ''; });
+}
 const oneDay = () => $('fromDate').value === $('toDate').value;
 
 function plan() {
   const all = $('allDay').checked;
-  if (!$('fromDate').value || !$('toDate').value || (!all && (!$('fromTime').value || !$('toTime').value))) return { error: '날짜와 시간을 모두 정해 주세요.' };
-  const fromMin = all ? 0 : minutes($('fromTime').value);
-  const toMin = all ? 1440 : minutes($('toTime').value) || 1440;
+  if (!$('fromDate').value || !$('toDate').value) return { error: '날짜를 정해 주세요.' };
+  const fromMin = all ? 0 : minutes('from');
+  const toMin = all ? 1440 : minutes('to') || (minutes('to') === 0 ? 1440 : null);
+  if (fromMin == null || toMin == null) return { error: '시각을 다시 확인해 주세요. 시는 0~23(끝나는 시각은 24시 0분까지), 분은 0~59입니다.' };
   // 하루만 막을 때는 요일을 묻지 않는다.
   const days = oneDay() ? '0123456' : [...$('days').querySelectorAll(':checked')].map((i) => i.value).join('');
   if (!days) return { error: '막을 요일을 골라 주세요.' };

@@ -91,11 +91,19 @@ async function screens() {
   await m.click('nav a[href="#add"]');
   await m.waitForSelector('#add:not([hidden])');
   assert.equal(await m.$('[name=mode], #perSite, #quick'), null, '지금부터 바로·사이트마다 시간은 뺐다');
-  assert.deepEqual(await m.evaluate(() => [fromDate.value === toDate.value, times.hidden, daysBox.hidden, fromTime.value !== '' && toTime.value !== '']), [true, false, true, true]);
+  assert.deepEqual(await m.evaluate(() => [fromDate.value === toDate.value, times.hidden, daysBox.hidden, [fromH, fromM, toH, toM].every((i) => /^\d\d$/.test(i.value))]), [true, false, true, true]);
   await pickSite(m, 'tiktok.com');
   await check(m, '#allDay');
   await m.waitForFunction(() => times.hidden && /하루 종일\(밤 12시까지\)/.test(summary.textContent));
   await check(m, '#allDay');
+  // 시각은 숫자로 적는다
+  const type = async (id, v) => { await m.click(id, { clickCount: 3 }); await m.type(id, v); };
+  await type('#fromH', '25');
+  await m.waitForFunction(() => submit.disabled && /시각을 다시 확인/.test(summary.textContent));
+  await type('#fromH', '00'); await type('#fromM', '00'); await type('#toH', '24'); await type('#toM', '00');
+  await m.waitForFunction(() => !submit.disabled && /하루 종일/.test(summary.textContent));
+  await type('#toH', '23'); await type('#toM', '59');
+  await m.waitForFunction(() => /00:00부터 23:59까지/.test(summary.textContent));
   // 여러 날을 고르면 요일을 고를 수 있다
   await m.evaluate(() => { const d = new Date(toDate.value); d.setUTCDate(d.getUTCDate() + 6); toDate.value = d.toISOString().slice(0, 10); toDate.dispatchEvent(new Event('input', { bubbles: true })); });
   await m.waitForFunction(() => !daysBox.hidden && /부터[\s\S]*까지 매일/.test(summary.textContent));
